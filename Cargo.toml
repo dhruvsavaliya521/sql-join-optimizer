@@ -1,0 +1,6 @@
+[package]
+name = "sql-join-optimizer"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "An in-memory relational engine for learning join planning and execution"
