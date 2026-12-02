@@ -4,37 +4,64 @@ use std::{
     process::ExitCode,
 };
 
-use sql_join_optimizer::{QueryResult, data::Value, demo};
+use sql_join_optimizer::{BuildSide, JoinAlgorithm, QueryResult, data::Value, demo};
 
-const USAGE: &str = "Usage: sql-join-optimizer demo";
+const USAGE: &str = "Usage: sql-join-optimizer demo [--join nested-loop|hash]";
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    match args.as_slice() {
-        [command] if command == "demo" => {
-            let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/demo");
-            let result = demo::run(&directory)
-                .map_err(|error| error.to_string())
-                .and_then(|result| {
-                    write_result(io::stdout().lock(), &result).map_err(|error| error.to_string())
-                });
-            match result {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("{error}");
-                    ExitCode::FAILURE
-                }
+    let algorithm = match args.as_slice() {
+        [command] if command == "demo" => JoinAlgorithm::NestedLoop,
+        [command, flag, algorithm] if command == "demo" && flag == "--join" => {
+            match algorithm.to_str() {
+                Some("nested-loop") => JoinAlgorithm::NestedLoop,
+                Some("hash") => JoinAlgorithm::Hash,
+                _ => return usage_error(),
             }
         }
         [flag] if flag == "--help" || flag == "-h" => {
             println!("{USAGE}");
-            ExitCode::SUCCESS
+            return ExitCode::SUCCESS;
         }
-        _ => {
-            eprintln!("{USAGE}");
-            ExitCode::from(2)
+        _ => return usage_error(),
+    };
+
+    match run_demo(algorithm) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
         }
     }
+}
+
+fn usage_error() -> ExitCode {
+    eprintln!("{USAGE}");
+    ExitCode::from(2)
+}
+
+fn run_demo(algorithm: JoinAlgorithm) -> Result<(), Box<dyn std::error::Error>> {
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/demo");
+    let report = demo::run_with_algorithm(&directory, algorithm)?;
+    write_result(io::stdout().lock(), &report.result)?;
+
+    let mut diagnostics = io::stderr().lock();
+    for (index, stats) in report.hash_joins.iter().enumerate() {
+        let side = match stats.build_side {
+            BuildSide::Left => "left",
+            BuildSide::Right => "right",
+        };
+        writeln!(
+            diagnostics,
+            "Hash join {}: build={} ({}), probe={}, output={}",
+            index + 1,
+            stats.build_rows,
+            side,
+            stats.probe_rows,
+            stats.output_rows
+        )?;
+    }
+    Ok(())
 }
 
 fn write_result(mut output: impl Write, result: &QueryResult) -> io::Result<()> {

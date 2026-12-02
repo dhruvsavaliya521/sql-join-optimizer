@@ -1,4 +1,4 @@
-# Reference execution and CLI
+# Written-order execution and CLI
 
 ## Entry points
 
@@ -6,12 +6,15 @@
 
 `demo::load_catalog(directory)` declares the three fixture schemas, reads their CSV files, and registers them in a catalog. `demo::query()` constructs the appointment query. `demo::run(directory)` combines the two through the public execution entry point.
 
+`execute_with_algorithm` and `demo::run_with_algorithm` return an `ExecutionReport` with result rows and per-join hash statistics. The original entry points run the nested-loop reference.
+
 ## Operators and ownership
 
 | Operator | Behavior |
 |---|---|
 | Scan | Clones the base rows from the table into an owned buffer. |
 | Nested-loop inner join | Materializes both children, compares each pair of integer keys, and appends every matching pair as left cells followed by right cells. Child buffers are released when the join returns. |
+| Hash inner join | Indexes the smaller input by key and probes it with the other input. Output rows follow the same logical layout as nested loops. See the [hash join walkthrough](hash-join.md). |
 | Filter | Keeps rows whose cells equal every bound literal. Uses in-place retention on the owned child buffer. |
 | Projection | Iterates owned child rows, clones the selected values into result order, and releases each input row as it is consumed. |
 
@@ -29,7 +32,7 @@ Project p.name                              2 rows
       Scan doctors AS d                     2 rows
 ```
 
-Appointment IDs 101 and 102 both join to patient 10 and cardiologist 1. Appointment 103 joins to patient 20 and doctor 2, which the filter removes. The trace shows fixture cardinalities for the implemented plan. The CLI prints the result rows.
+Appointment IDs 101 and 102 both join to patient 10 and cardiologist 1. Appointment 103 joins to patient 20 and doctor 2, which the filter removes. The trace shows fixture cardinalities for the implemented plan. The CLI prints the result rows. With `--join hash`, it also writes a line of row counts per join to stderr.
 
 ## Command behavior and verification
 

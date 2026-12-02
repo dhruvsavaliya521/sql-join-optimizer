@@ -3,10 +3,10 @@
 use std::path::Path;
 
 use crate::{
-    QueryResult,
+    ExecutionReport, JoinAlgorithm, QueryResult,
     data::{Catalog, Column, DataType, Schema, Value},
     error::EngineError,
-    execute, load_csv,
+    execute_with_algorithm, load_csv,
     query::{ColumnRef, Filter, Join, Query, Source},
 };
 
@@ -61,5 +61,12 @@ pub fn query() -> Query {
 }
 
 pub fn run(directory: &Path) -> Result<QueryResult, EngineError> {
-    execute(&load_catalog(directory)?, &query())
+    Ok(run_with_algorithm(directory, JoinAlgorithm::NestedLoop)?.result)
+}
+
+pub fn run_with_algorithm(
+    directory: &Path,
+    algorithm: JoinAlgorithm,
+) -> Result<ExecutionReport, EngineError> {
+    execute_with_algorithm(&load_catalog(directory)?, &query(), algorithm)
 }

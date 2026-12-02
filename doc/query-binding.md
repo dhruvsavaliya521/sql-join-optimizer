@@ -28,7 +28,7 @@ A join can use either spelling of the equality predicate. A source must have a d
 | `Plan` variant | Fields |
 |---|---|
 | `Scan` | Borrowed `Table`. |
-| `NestedLoop` | Left and right child plans. Each key is a zero-based position in its own child. |
+| `Join` | Left and right child plans, a zero-based key position in each child, and the selected `JoinAlgorithm`. |
 | `Filter` | Child plan and a vector of child positions paired with borrowed literal values. |
 | `Project` | Child plan and ordered positions in its output. |
 

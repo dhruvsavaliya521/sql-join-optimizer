@@ -1,12 +1,6 @@
 # Optimizer and diagnostics design for later milestones
 
-Milestone 1 supplies the written-order nested-loop reference. The following design describes the planned extension points and verification criteria.
-
-## Milestone 2 · Hash join
-
-- Bind both key positions against their physical child schemas. Keep logical joined row order as left cells followed by right cells regardless of which child builds the hash index.
-- Use `HashMap<i64, Vec<usize>>` to map each build key to every matching position in the materialized build input. Probe by key, then emit one row per build position. Expected work is `O(B + P + K)` for build rows, probe rows, and emitted pairs, before accounting for row copying.
-- Use estimated build footprint when available to choose the build side. Record build, probe, and output counts. Compare output against nested-loop multisets on seeded small inputs, including both build orientations, empty inputs, and repeated keys.
+The engine supports written-order execution using nested loops or [hash joins](hash-join.md). The following design describes the planned extension points and verification criteria.
 
 ## Milestones 3 and 4 · Statistics, greedy search, and subset DP
 

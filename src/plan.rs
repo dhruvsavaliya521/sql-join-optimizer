@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::{
+    JoinAlgorithm,
     data::{Catalog, DataType, Table, Value},
     error::EngineError,
     query::{ColumnRef, Query, Source},
@@ -9,11 +10,12 @@ use crate::{
 /// A bound plan. Column positions are relative to the operator's inputs.
 pub(crate) enum Plan<'a> {
     Scan(&'a Table),
-    NestedLoop {
+    Join {
         left: Box<Plan<'a>>,
         right: Box<Plan<'a>>,
         left_key: usize,
         right_key: usize,
+        algorithm: JoinAlgorithm,
     },
     Filter {
         input: Box<Plan<'a>>,
@@ -25,7 +27,11 @@ pub(crate) enum Plan<'a> {
     },
 }
 
-pub(crate) fn bind<'a>(catalog: &'a Catalog, query: &'a Query) -> Result<Plan<'a>, EngineError> {
+pub(crate) fn bind<'a>(
+    catalog: &'a Catalog,
+    query: &'a Query,
+    algorithm: JoinAlgorithm,
+) -> Result<Plan<'a>, EngineError> {
     if query.projection.is_empty() {
         return Err(EngineError::EmptyProjection);
     }
@@ -45,11 +51,12 @@ pub(crate) fn bind<'a>(catalog: &'a Catalog, query: &'a Query) -> Result<Plan<'a
             (false, true) => (rhs, lhs - right_offset),
             _ => return Err(EngineError::InvalidJoin(join.source.alias.clone())),
         };
-        plan = Plan::NestedLoop {
+        plan = Plan::Join {
             left: Box::new(plan),
             right: Box::new(right),
             left_key,
             right_key,
+            algorithm,
         };
     }
     if !query.filters.is_empty() {

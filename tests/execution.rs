@@ -1,10 +1,11 @@
 use std::{collections::HashMap, path::Path, process::Command};
 
 use sql_join_optimizer::{
+    BuildSide, HashJoinStats, JoinAlgorithm,
     data::{Catalog, Column, DataType, Schema, Table, Value},
     demo,
     error::EngineError,
-    execute,
+    execute, execute_with_algorithm,
     query::{ColumnRef, Filter, Join, Query, Source},
 };
 
@@ -32,6 +33,24 @@ fn demo_subcommand_prints_csv() {
 }
 
 #[test]
+fn hash_demo_prints_results_and_reports_each_join_separately() {
+    let output = Command::new(env!("CARGO_BIN_EXE_sql-join-optimizer"))
+        .args(["demo", "--join", "hash"])
+        .current_dir(std::env::temp_dir())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert_eq!(output.stdout, b"name\nMira\nMira\n");
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        concat!(
+            "Hash join 1: build=2 (right), probe=3, output=3\n",
+            "Hash join 2: build=2 (right), probe=3, output=3\n",
+        )
+    );
+}
+
+#[test]
 fn duplicate_keys_emit_every_matching_pair() {
     let catalog = pair_catalog(
         &[(1, "first"), (1, "second")],
@@ -48,7 +67,64 @@ fn duplicate_keys_emit_every_matching_pair() {
             .map(move |right| vec![text(left), text(right)])
     });
     assert_eq!(result.columns, ["label", "label"]);
-    assert_eq!(multiset(result.rows), multiset(expected));
+    let expected = multiset(expected);
+    assert_eq!(multiset(result.rows), expected);
+
+    let hash = execute_with_algorithm(&catalog, &query, JoinAlgorithm::Hash).unwrap();
+    assert_eq!(hash.result.columns, ["label", "label"]);
+    assert_eq!(multiset(hash.result.rows), expected);
+    assert_eq!(
+        hash.hash_joins,
+        [HashJoinStats {
+            build_side: BuildSide::Left,
+            build_rows: 2,
+            probe_rows: 3,
+            output_rows: 6,
+        }]
+    );
+}
+
+#[test]
+fn hash_join_matches_reference_on_seeded_small_inputs() {
+    let mut seed = 42_u64;
+    let mut rows = |count| {
+        (0..count)
+            .map(|position| {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let key = ((seed >> 32) % 5) as i64 - 2;
+                let label = ["a", "b", "c"][position % 3];
+                (key, label)
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let query = pair_query();
+    for left_count in 0..8 {
+        for right_count in 0..8 {
+            let catalog = pair_catalog(&rows(left_count), &rows(right_count));
+            let reference = execute(&catalog, &query).unwrap();
+            let hash = execute_with_algorithm(&catalog, &query, JoinAlgorithm::Hash).unwrap();
+            assert_eq!(hash.result.columns, reference.columns);
+            assert_eq!(
+                hash.hash_joins,
+                [HashJoinStats {
+                    build_side: if left_count < right_count {
+                        BuildSide::Left
+                    } else {
+                        BuildSide::Right
+                    },
+                    build_rows: left_count.min(right_count),
+                    probe_rows: left_count.max(right_count),
+                    output_rows: reference.rows.len(),
+                }]
+            );
+            assert_eq!(
+                multiset(hash.result.rows),
+                multiset(reference.rows),
+                "left_count={left_count}, right_count={right_count}"
+            );
+        }
+    }
 }
 
 #[test]

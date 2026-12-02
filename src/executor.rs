@@ -1,20 +1,31 @@
-use crate::{data::Value, plan::Plan};
+use crate::{HashJoinStats, JoinAlgorithm, data::Value, hash_join, plan::Plan};
 
-pub(crate) fn execute(plan: &Plan<'_>) -> Vec<Vec<Value>> {
+pub(crate) fn execute(plan: &Plan<'_>, hash_joins: &mut Vec<HashJoinStats>) -> Vec<Vec<Value>> {
     match plan {
         Plan::Scan(table) => table.rows().to_vec(),
-        Plan::NestedLoop {
+        Plan::Join {
             left,
             right,
             left_key,
             right_key,
+            algorithm,
         } => {
-            let left_rows = execute(left);
-            let right_rows = execute(right);
-            nested_loop(&left_rows, &right_rows, *left_key, *right_key)
+            let left_rows = execute(left, hash_joins);
+            let right_rows = execute(right, hash_joins);
+            match algorithm {
+                JoinAlgorithm::NestedLoop => {
+                    nested_loop(&left_rows, &right_rows, *left_key, *right_key)
+                }
+                JoinAlgorithm::Hash => {
+                    let (rows, stats) =
+                        hash_join::join(&left_rows, &right_rows, *left_key, *right_key);
+                    hash_joins.push(stats);
+                    rows
+                }
+            }
         }
         Plan::Filter { input, predicates } => {
-            let mut rows = execute(input);
+            let mut rows = execute(input, hash_joins);
             rows.retain(|row| {
                 predicates
                     .iter()
@@ -22,7 +33,7 @@ pub(crate) fn execute(plan: &Plan<'_>) -> Vec<Vec<Value>> {
             });
             rows
         }
-        Plan::Project { input, columns } => execute(input)
+        Plan::Project { input, columns } => execute(input, hash_joins)
             .into_iter()
             .map(|row| columns.iter().map(|&index| row[index].clone()).collect())
             .collect(),

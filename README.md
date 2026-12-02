@@ -1,6 +1,6 @@
 # SQL Join Optimizer and Executor in Rust
 
-Milestone 1 implements the in-memory reference executor. It loads typed CSV tables and runs a query represented as Rust structs. The executor scans the tables, joins them in written order with nested loops, applies equality filters, and projects the requested columns.
+The in-memory executor loads typed CSV tables and runs queries represented as Rust structs. It supports nested-loop and hash joins in written order, equality filters, and projection.
 
 ## Run the demo
 
@@ -18,7 +18,7 @@ Mira
 Mira
 ```
 
-Each matching appointment contributes a result row, so Mira appears twice.
+Each matching appointment contributes a result row, so Mira appears twice. To run the same query with hash join and see build, probe, and output row counts on stderr, run `cargo run -- demo --join hash`.
 
 ## Verify
 
@@ -27,8 +27,8 @@ cargo fmt --check
 cargo test
 ```
 
-The tests verify the disk-backed fixture, join output multiplicities, empty inputs, unmatched keys, qualified references, and malformed CSV.
+The tests verify the disk-backed fixture and compare both join algorithms across deterministic inputs with duplicates, empty tables, and unmatched keys.
 
 ## Design
 
-Start with the [low-level design index](doc/README.md). It covers the data model, loader, query binding, execution, errors, fixture, and planned interfaces for hash join, join ordering, SQL, and `EXPLAIN ANALYZE`.
+See the [high-level design](doc/HLD.md) for the project goals and the [hash join walkthrough](doc/hash-join.md) for the build and probe phases. The [low-level design index](doc/README.md) covers the individual modules.

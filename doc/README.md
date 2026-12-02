@@ -10,7 +10,8 @@
 | Name resolution and physical operator tree | [plan.rs](../src/plan.rs) | [Query binding](query-binding.md) |
 | Scan, join, filter, and projection | [executor.rs](../src/executor.rs) | [Execution and CLI](execution.md) |
 | Fixture, demo command, and CSV result writer | [demo.rs](../src/demo.rs), [main.rs](../src/main.rs) | [Execution and CLI](execution.md) |
-| Hash join, planner, SQL, diagnostics, and experiment | Future milestones | [Optimizer design](optimizer.md) |
+| Hash join and per-join statistics | [hash_join.rs](../src/hash_join.rs), [lib.rs](../src/lib.rs) | [Hash join walkthrough](hash-join.md) |
+| Planner, SQL, diagnostics, and experiment | Future milestones | [Optimizer design](optimizer.md) |
 
 ```mermaid
 flowchart LR
