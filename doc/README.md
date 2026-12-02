@@ -13,18 +13,24 @@
 | Hash join and per-join statistics | [hash_join.rs](../src/hash_join.rs), [lib.rs](../src/lib.rs) | [Hash join walkthrough](hash-join.md) |
 | Statistics and greedy planning | [statistics.rs](../src/statistics.rs), [greedy.rs](../src/greedy.rs) | [Greedy planner walkthrough](greedy-planner.md) |
 | Shared cost model and dynamic programming | [cost.rs](../src/cost.rs), [dp.rs](../src/dp.rs) | [DP walkthrough](dp-planner.md) |
-| SQL, diagnostics, and experiment | Future milestones | [Optimizer design](optimizer.md) |
+| SQL and catalog input | [sql.rs](../src/sql.rs), [catalog_file.rs](../src/catalog_file.rs) | [SQL and diagnostics](sql-and-diagnostics.md) |
+| Query preparation and profiling | [diagnostics.rs](../src/diagnostics.rs), [executor.rs](../src/executor.rs) | [SQL and diagnostics](sql-and-diagnostics.md) |
+| Four-table experiment | Planned | [Benchmark design](optimizer.md) |
 
 ```mermaid
 flowchart LR
     Files[CSV files] --> Loader[Typed CSV loader]
     Loader --> Catalog[Catalog]
     Catalog --> Binder[Query binder]
-    Query[Rust query structs] --> Binder
+    SQL[SQL file] --> Parse[SQL parser]
+    Parse --> Query[Rust query structs]
+    Query --> Binder
     Binder --> Plan[Written-order, greedy, or DP physical plan]
     Plan --> Executor[Materializing executor]
     Executor --> Result[QueryResult]
     Result --> CLI[CSV stdout]
+    Plan --> Diagnostics[Plan diagnostics]
+    Executor --> Diagnostics
 ```
 
 The library boundary takes an immutable catalog and a query by reference. Binding resolves names and checks types before the executor reads table rows. The executor applies positional operations to owned rows. Both the library and CLI preserve duplicate results, with row order unspecified.

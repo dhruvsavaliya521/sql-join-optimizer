@@ -1,16 +1,22 @@
 use std::{
+    ffi::OsString,
+    fs,
     io::{self, Write},
     path::Path,
     process::ExitCode,
 };
 
 use sql_join_optimizer::{
-    BuildSide, JoinAlgorithm, PlanEstimate, QueryResult, data::Value, demo, execute_dp,
-    execute_greedy,
+    BuildSide, JoinAlgorithm, PlanEstimate, QueryResult,
+    catalog_file::load_catalog,
+    data::Value,
+    demo,
+    diagnostics::{self, Analysis, Planner, PreparedQuery},
+    execute_dp, execute_greedy,
+    sql::{self, StatementMode},
 };
 
-const USAGE: &str =
-    "Usage: sql-join-optimizer demo [--join nested-loop|hash | --planner greedy|dp]";
+const USAGE: &str = "Usage:\n  sql-join-optimizer demo [--join nested-loop|hash | --planner greedy|dp]\n  sql-join-optimizer run|explain|analyze --query FILE --catalog FILE [--planner written|greedy|dp]";
 
 enum DemoMode {
     Written(JoinAlgorithm),
@@ -20,6 +26,20 @@ enum DemoMode {
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let [command, flags @ ..] = args.as_slice()
+        && let Some(mode) = match command.to_str() {
+            Some("run") => Some(StatementMode::Select),
+            Some("explain") => Some(StatementMode::Explain),
+            Some("analyze") => Some(StatementMode::Analyze),
+            _ => None,
+        }
+    {
+        let Some(options) = SqlOptions::parse(flags) else {
+            return usage_error();
+        };
+        return exit(run_sql(mode, options));
+    }
+
     let mode = match args.as_slice() {
         [command] if command == "demo" => DemoMode::Written(JoinAlgorithm::NestedLoop),
         [command, flag, planner] if command == "demo" && flag == "--planner" => {
@@ -43,7 +63,11 @@ fn main() -> ExitCode {
         _ => return usage_error(),
     };
 
-    match run_demo(mode) {
+    exit(run_demo(mode))
+}
+
+fn exit(result: Result<(), Box<dyn std::error::Error>>) -> ExitCode {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
@@ -76,10 +100,7 @@ fn run_demo(mode: DemoMode) -> Result<(), Box<dyn std::error::Error>> {
     };
     write_result(io::stdout().lock(), &report.result)?;
     for (index, stats) in report.hash_joins.iter().enumerate() {
-        let side = match stats.build_side {
-            BuildSide::Left => "left",
-            BuildSide::Right => "right",
-        };
+        let side = side_name(stats.build_side);
         writeln!(
             diagnostics,
             "Hash join {}: build={} ({}), probe={}, output={}",
@@ -91,6 +112,126 @@ fn run_demo(mode: DemoMode) -> Result<(), Box<dyn std::error::Error>> {
         )?;
     }
     Ok(())
+}
+
+struct SqlOptions<'a> {
+    query: &'a Path,
+    catalog: &'a Path,
+    planner: Planner,
+}
+
+impl<'a> SqlOptions<'a> {
+    fn parse(flags: &'a [OsString]) -> Option<Self> {
+        let (mut query, mut catalog, mut planner) = (None, None, None);
+        for pair in flags.chunks(2) {
+            let [flag, value] = pair else { return None };
+            match flag.to_str() {
+                Some("--query") if query.is_none() => query = Some(Path::new(value)),
+                Some("--catalog") if catalog.is_none() => catalog = Some(Path::new(value)),
+                Some("--planner") if planner.is_none() => {
+                    planner = Some(match value.to_str()? {
+                        "written" => Planner::Written,
+                        "greedy" => Planner::Greedy,
+                        "dp" => Planner::Dp,
+                        _ => return None,
+                    });
+                }
+                _ => return None,
+            }
+        }
+        Some(Self {
+            query: query?,
+            catalog: catalog?,
+            planner: planner.unwrap_or(Planner::Dp),
+        })
+    }
+}
+
+fn run_sql(mode: StatementMode, options: SqlOptions<'_>) -> Result<(), Box<dyn std::error::Error>> {
+    let catalog = load_catalog(options.catalog)?;
+    let input = fs::read_to_string(options.query).map_err(|source| {
+        sql_join_optimizer::error::EngineError::Io {
+            path: options.query.into(),
+            source,
+        }
+    })?;
+    let statement = sql::parse(&catalog, &input)?;
+    let mode = match (mode, statement.mode) {
+        (StatementMode::Select, declared) => declared,
+        (requested, StatementMode::Select) => requested,
+        (requested, declared) if requested == declared => requested,
+        _ => return Err("SQL EXPLAIN mode conflicts with the CLI command".into()),
+    };
+    let plan = diagnostics::prepare(&catalog, &statement.query, options.planner)?;
+    let output = io::stdout().lock();
+    match mode {
+        StatementMode::Select => write_result(output, &plan.run())?,
+        StatementMode::Explain => write_plan(output, &plan, options.planner, None)?,
+        StatementMode::Analyze => {
+            let analysis = plan.analyze();
+            write_plan(output, &plan, options.planner, Some(&analysis))?;
+        }
+    }
+    Ok(())
+}
+
+fn write_plan(
+    mut output: impl Write,
+    plan: &PreparedQuery<'_>,
+    planner: Planner,
+    analysis: Option<&Analysis>,
+) -> io::Result<()> {
+    write_estimates(&mut output, &planner.to_string(), &plan.estimates)?;
+    writeln!(output, "Planning time: {:.3} ms", ms(plan.planning_time))?;
+    if let Some(analysis) = analysis {
+        writeln!(
+            output,
+            "Execution time: {:.3} ms",
+            ms(analysis.execution_time)
+        )?;
+    }
+    writeln!(output, "Operators (execution order):")?;
+    for (index, operator) in plan.operators.iter().enumerate() {
+        write!(
+            output,
+            "{:indent$}{name}  estimated rows={rows:.2}",
+            "",
+            indent = 2 * operator.depth,
+            name = operator.name,
+            rows = operator.rows,
+        )?;
+        if let Some(analysis) = analysis {
+            let actual = &analysis.operators[index];
+            write!(
+                output,
+                ", actual rows={}, elapsed={:.3} ms",
+                actual.rows,
+                ms(actual.elapsed)
+            )?;
+            if let Some(hash) = actual.hash_join {
+                write!(
+                    output,
+                    ", build={} ({}), probe={}",
+                    hash.build_rows,
+                    side_name(hash.build_side),
+                    hash.probe_rows
+                )?;
+            }
+        }
+        writeln!(output)?;
+    }
+    output.flush()
+}
+
+fn ms(duration: std::time::Duration) -> f64 {
+    duration.as_secs_f64() * 1000.0
+}
+
+fn side_name(side: BuildSide) -> &'static str {
+    match side {
+        BuildSide::Left => "left",
+        BuildSide::Right => "right",
+    }
 }
 
 fn write_estimates(mut output: impl Write, planner: &str, plan: &PlanEstimate) -> io::Result<()> {

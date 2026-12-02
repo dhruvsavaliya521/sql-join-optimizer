@@ -49,6 +49,15 @@ impl fmt::Display for CsvProblem {
 
 #[derive(Debug)]
 pub enum EngineError {
+    Sql {
+        offset: usize,
+        reason: String,
+    },
+    Catalog {
+        path: PathBuf,
+        line: usize,
+        reason: String,
+    },
     Io {
         path: PathBuf,
         source: io::Error,
@@ -91,6 +100,10 @@ pub enum EngineError {
 impl fmt::Display for EngineError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Sql { offset, reason } => write!(formatter, "SQL at byte {offset}: {reason}"),
+            Self::Catalog { path, line, reason } => {
+                write!(formatter, "{}:{line}: {reason}", path.display())
+            }
             Self::Io { path, source } => write!(formatter, "{}: {source}", path.display()),
             Self::Csv { path, row, problem } => {
                 write!(formatter, "{}: row {row}: {problem}", path.display())

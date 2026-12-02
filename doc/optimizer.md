@@ -4,11 +4,7 @@ The engine supports written-order execution using nested loops or [hash joins](h
 
 The [greedy planner](greedy-planner.md) and [subset DP planner](dp-planner.md) share a cost model and physical executor.
 
-## Milestone 5 · SQL and diagnostics
-
-- Translate the supported SQL subset into validated query structures. Accept projections, aliases, explicit inner equijoins, and conjunctive literal equality filters. Resolve unqualified names only when unambiguous. Reject NULLs, unsupported operators, and disconnected inputs.
-- Add a schema declaration and CLI inputs for query file, catalog, and planner. Preserve the disk-backed `demo` command.
-- `run` prints the result. `explain` renders estimates and chosen order without executing. `analyze` executes and associates each plan node with actual output rows, elapsed time, and available hash build and probe counts. Measure planning and execution separately, with data loading and rendering outside both timers. Define whether node timing includes child execution.
+The [SQL interface](sql-and-diagnostics.md) supports `run`, `explain`, and `analyze`, with reproducible uniform and skewed three-table data.
 
 ## Final experiment
 

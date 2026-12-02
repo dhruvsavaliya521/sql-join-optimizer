@@ -1,6 +1,6 @@
 # SQL Join Optimizer and Executor in Rust
 
-The in-memory executor loads typed CSV tables and runs queries represented as Rust structs. It supports nested-loop and hash joins in written order and cost-based greedy and dynamic-programming ordering with filter pushdown.
+The in-memory executor loads typed CSV tables and runs queries from SQL files or Rust structs. It supports nested-loop and hash joins in written order and cost-based greedy and dynamic-programming ordering with filter pushdown.
 
 ## Run the demo
 
@@ -26,6 +26,14 @@ Run either cost-based planner on the same fixture to see the chosen order, estim
 cargo run -- demo --planner greedy
 cargo run -- demo --planner dp
 ```
+
+To see the chosen plan alongside actual row counts and timings:
+
+```sh
+cargo run --quiet -- analyze --query fixtures/demo/query.sql --catalog fixtures/demo/catalog.tsv
+```
+
+See the [SQL and diagnostics walkthrough](doc/sql-and-diagnostics.md) for the catalog format, CLI modes, and reproducible uniform and skewed data.
 
 ## Verify
 

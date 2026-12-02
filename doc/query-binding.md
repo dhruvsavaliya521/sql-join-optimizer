@@ -10,7 +10,7 @@
 | `Filter` | Compares a named column to a typed `literal` for equality. |
 | `Query` | One `from` source, a written-order `joins` list, conjunctive `filters`, and a nonempty ordered `projection`. |
 
-Queries can contain zero joins or zero filters. They can project a column more than once, and output columns can share a display name. Qualified names are mandatory in the Rust query representation.
+Queries can contain zero joins or zero filters. They can project a column more than once, and output columns can share a display name. Qualified names are mandatory in the Rust query representation. The [SQL parser](sql-and-diagnostics.md) resolves unqualified names before handing the query to the binder.
 
 ## Positional binding
 
@@ -27,7 +27,7 @@ A join can use either spelling of the equality predicate. A source must have a d
 
 | `Plan` variant | Fields |
 |---|---|
-| `Scan` | Borrowed `Table`. |
+| `Scan` | Borrowed `Table` and its query alias. |
 | `Join` | Left and right child plans, a zero-based key position in each child, and the selected `JoinAlgorithm`. |
 | `Filter` | Child plan and a vector of child positions paired with borrowed literal values. |
 | `Project` | Child plan and ordered positions in its output. |

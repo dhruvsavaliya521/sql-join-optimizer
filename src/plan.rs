@@ -9,7 +9,10 @@ use crate::{
 
 /// A bound plan. Column positions are relative to the operator's inputs.
 pub(crate) enum Plan<'a> {
-    Scan(&'a Table),
+    Scan {
+        table: &'a Table,
+        alias: &'a str,
+    },
     Join {
         left: Box<Plan<'a>>,
         right: Box<Plan<'a>>,
@@ -136,7 +139,10 @@ impl<'a> BoundQuery<'a> {
 
     fn scan(&self, source: usize, push_filters: bool) -> Plan<'a> {
         let source = &self.sources[source];
-        let scan = Plan::Scan(source.table);
+        let scan = Plan::Scan {
+            table: source.table,
+            alias: source.alias,
+        };
         if push_filters && !source.filters.is_empty() {
             Plan::Filter {
                 input: Box::new(scan),

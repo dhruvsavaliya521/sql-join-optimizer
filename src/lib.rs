@@ -1,9 +1,11 @@
 //! In-memory relational query execution with typed tables and join planning.
 
+pub mod catalog_file;
 mod cost;
 mod csv;
 pub mod data;
 pub mod demo;
+pub mod diagnostics;
 mod dp;
 pub mod error;
 mod executor;
@@ -11,6 +13,7 @@ mod greedy;
 mod hash_join;
 mod plan;
 pub mod query;
+pub mod sql;
 mod statistics;
 
 pub use cost::{JoinEstimate, PlanEstimate, ScanEstimate};
@@ -48,7 +51,7 @@ pub enum BuildSide {
 }
 
 /// Actual row counts from one hash join, before any parent operator runs.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HashJoinStats {
     pub build_side: BuildSide,
     pub build_rows: usize,
@@ -97,15 +100,20 @@ pub fn execute_dp(
     query: &Query,
 ) -> Result<(PlanEstimate, ExecutionReport), EngineError> {
     let bound = plan::bind(catalog, query)?;
+    check_dp_limit(&bound)?;
+    let model = CostModel::new(&bound);
+    let order = dp::choose(&bound, &model);
+    Ok(run_join_order(query, &bound, &model, order))
+}
+
+fn check_dp_limit(bound: &plan::BoundQuery<'_>) -> Result<(), EngineError> {
     if bound.sources.len() > MAX_DP_TABLES {
         return Err(EngineError::DpTableLimit {
             found: bound.sources.len(),
             limit: MAX_DP_TABLES,
         });
     }
-    let model = CostModel::new(&bound);
-    let order = dp::choose(&bound, &model);
-    Ok(run_join_order(query, &bound, &model, order))
+    Ok(())
 }
 
 fn run_join_order(
@@ -120,17 +128,21 @@ fn run_join_order(
 }
 
 fn run_plan(query: &Query, plan: &plan::Plan<'_>) -> ExecutionReport {
-    let mut hash_joins = Vec::new();
-    let rows = executor::execute(plan, &mut hash_joins);
+    let mut executor = executor::Executor::default();
+    let result = query_result(query, executor.execute(plan));
     ExecutionReport {
-        result: QueryResult {
-            columns: query
-                .projection
-                .iter()
-                .map(|column| column.name.clone())
-                .collect(),
-            rows,
-        },
-        hash_joins,
+        result,
+        hash_joins: executor.hash_joins,
+    }
+}
+
+fn query_result(query: &Query, rows: Vec<Vec<Value>>) -> QueryResult {
+    QueryResult {
+        columns: query
+            .projection
+            .iter()
+            .map(|column| column.name.clone())
+            .collect(),
+        rows,
     }
 }
