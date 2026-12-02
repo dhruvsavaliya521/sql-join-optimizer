@@ -41,7 +41,7 @@ The planner represents table aliases as vertices and join predicates as edges. E
 
 The first version uses CSV inputs, integer join keys, equality filters, and inner equijoins. Optimized planning starts with connected, tree-shaped join graphs. Intermediate results are materialized in memory so their sizes are easy to inspect.
 
-Milestone 1 delivers the typed CSV loader, Rust query objects, and a written-order nested-loop executor. Milestone 2 adds [hash joins and per-join row counts](hash-join.md). Milestone 3 adds [statistics, filter pushdown, and greedy planning](greedy-planner.md). Later milestones add dynamic programming and the SQL interface with execution diagnostics.
+Milestone 1 delivers the typed CSV loader, Rust query objects, and a written-order nested-loop executor. Milestone 2 adds [hash joins and per-join row counts](hash-join.md). Milestone 3 adds [statistics, filter pushdown, and greedy planning](greedy-planner.md). Milestone 4 adds [subset dynamic programming](dp-planner.md). The SQL interface and execution diagnostics are the next milestone.
 
 ## How we’ll know it works
 

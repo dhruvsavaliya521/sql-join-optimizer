@@ -12,7 +12,8 @@
 | Fixture, demo command, and CSV result writer | [demo.rs](../src/demo.rs), [main.rs](../src/main.rs) | [Execution and CLI](execution.md) |
 | Hash join and per-join statistics | [hash_join.rs](../src/hash_join.rs), [lib.rs](../src/lib.rs) | [Hash join walkthrough](hash-join.md) |
 | Statistics and greedy planning | [statistics.rs](../src/statistics.rs), [greedy.rs](../src/greedy.rs) | [Greedy planner walkthrough](greedy-planner.md) |
-| Subset DP, SQL, diagnostics, and experiment | Future milestones | [Optimizer design](optimizer.md) |
+| Shared cost model and dynamic programming | [cost.rs](../src/cost.rs), [dp.rs](../src/dp.rs) | [DP walkthrough](dp-planner.md) |
+| SQL, diagnostics, and experiment | Future milestones | [Optimizer design](optimizer.md) |
 
 ```mermaid
 flowchart LR
@@ -20,7 +21,7 @@ flowchart LR
     Loader --> Catalog[Catalog]
     Catalog --> Binder[Query binder]
     Query[Rust query structs] --> Binder
-    Binder --> Plan[Written-order or greedy physical plan]
+    Binder --> Plan[Written-order, greedy, or DP physical plan]
     Plan --> Executor[Materializing executor]
     Executor --> Result[QueryResult]
     Result --> CLI[CSV stdout]

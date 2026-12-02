@@ -82,6 +82,10 @@ pub enum EngineError {
         found: DataType,
     },
     EmptyProjection,
+    DpTableLimit {
+        found: usize,
+        limit: usize,
+    },
 }
 
 impl fmt::Display for EngineError {
@@ -134,6 +138,10 @@ impl fmt::Display for EngineError {
                     "column {column}: expected {expected}, found {found}"
                 )
             }
+            Self::DpTableLimit { found, limit } => write!(
+                formatter,
+                "dynamic-programming planner supports up to {limit} table aliases, found {found}"
+            ),
             Self::EmptyProjection => {
                 formatter.write_str("projection must contain at least one column")
             }

@@ -24,13 +24,13 @@ The demo writes the chosen alias order, estimated scan and join output rows, cum
 | Item | Rule |
 |---|---|
 | Scan cost | Count every input row once, including rows removed by an early filter. |
-| Effective distinct count | A key fixed by an equality predicate has one distinct value when the input estimate is positive. Otherwise cap its base distinct count by the filtered base rows and current input rows, with a minimum of one for a positive input. |
-| Join output | Multiply the two input row estimates and divide by the larger effective distinct count. If either input estimate is zero, return zero. |
+| Effective distinct count | A key fixed by an equality predicate has one distinct value when the input estimate is positive. Otherwise cap its base distinct count by the filtered base rows, with a minimum of one for a positive input. |
+| Join output | Multiply the filtered base row counts for the resulting subset and divide by the larger effective distinct count on each internal edge. A zero-row input gives zero. |
 | Join cost | Add both child costs and the estimated build, probe, and emitted row counts. Projecting columns has no separate score in this model. |
 
-The planner carries fractional estimates and scores through its calculations. The CLI displays two decimal places. Scores measure relative work, and the model assumes roughly uniform key frequencies and overlapping value domains. The running left input's estimate can depend on its preceding joins. Subset dynamic programming will need a cardinality rule that stays consistent across all orders for a subset.
+The planner carries fractional estimates and scores through its calculations. The CLI displays two decimal places. Scores measure relative work, and the model assumes roughly uniform key frequencies and overlapping value domains. Each subset uses the same cardinality estimate regardless of which join order produced it. [Dynamic programming](dp-planner.md) uses the same rule.
 
-Greedy search scans the tree's edges once per extension, which gives quadratic search work in the number of sources after statistics collection. Choosing the cheapest next step can miss a cheaper complete order.
+Greedy search examines at most a quadratic number of extensions in the number of sources. Computing each candidate's row estimate in canonical source order adds a linear pass. Choosing the cheapest next step can miss a cheaper complete order.
 
 ## Worked demo
 

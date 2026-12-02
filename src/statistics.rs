@@ -13,13 +13,12 @@ pub(crate) struct TableStats {
 }
 
 impl TableStats {
-    pub fn join_distinct(&self, column: usize, input_rows: f64) -> f64 {
+    pub fn join_distinct(&self, column: usize) -> f64 {
         if self.constrained.contains(&column) {
             1.0
         } else {
             (self.distinct[&column] as f64)
                 .min(self.filtered_rows)
-                .min(input_rows)
                 .max(1.0)
         }
     }

@@ -1,8 +1,10 @@
 //! In-memory relational query execution with typed tables and join planning.
 
+mod cost;
 mod csv;
 pub mod data;
 pub mod demo;
+mod dp;
 pub mod error;
 mod executor;
 mod greedy;
@@ -11,8 +13,14 @@ mod plan;
 pub mod query;
 mod statistics;
 
+pub use cost::{JoinEstimate, PlanEstimate, ScanEstimate};
 pub use csv::load_csv;
-pub use greedy::{GreedyPlan, JoinEstimate, ScanEstimate};
+pub use dp::MAX_DP_TABLES;
+
+/// Estimated plan returned by the greedy planner.
+pub type GreedyPlan = PlanEstimate;
+
+use cost::CostModel;
 
 use data::{Catalog, Value};
 use error::EngineError;
@@ -78,9 +86,37 @@ pub fn execute_greedy(
     query: &Query,
 ) -> Result<(GreedyPlan, ExecutionReport), EngineError> {
     let bound = plan::bind(catalog, query)?;
-    let (first, edges, estimates) = greedy::choose(&bound);
-    let plan = bound.physical_plan(first, &edges, JoinAlgorithm::Hash, true);
-    Ok((estimates, run_plan(query, &plan)))
+    let model = CostModel::new(&bound);
+    let order = greedy::choose(&bound, &model);
+    Ok(run_join_order(query, &bound, &model, order))
+}
+
+/// Execute a minimum estimated-cost connected left-deep plan for this cost model.
+pub fn execute_dp(
+    catalog: &Catalog,
+    query: &Query,
+) -> Result<(PlanEstimate, ExecutionReport), EngineError> {
+    let bound = plan::bind(catalog, query)?;
+    if bound.sources.len() > MAX_DP_TABLES {
+        return Err(EngineError::DpTableLimit {
+            found: bound.sources.len(),
+            limit: MAX_DP_TABLES,
+        });
+    }
+    let model = CostModel::new(&bound);
+    let order = dp::choose(&bound, &model);
+    Ok(run_join_order(query, &bound, &model, order))
+}
+
+fn run_join_order(
+    query: &Query,
+    bound: &plan::BoundQuery<'_>,
+    model: &CostModel<'_>,
+    order: cost::JoinOrder,
+) -> (PlanEstimate, ExecutionReport) {
+    let edges: Vec<_> = order.steps.iter().map(|step| step.edge).collect();
+    let plan = bound.physical_plan(order.first, &edges, JoinAlgorithm::Hash, true);
+    (model.summarize(&order), run_plan(query, &plan))
 }
 
 fn run_plan(query: &Query, plan: &plan::Plan<'_>) -> ExecutionReport {

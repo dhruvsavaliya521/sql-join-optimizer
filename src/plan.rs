@@ -203,3 +203,14 @@ impl<'a> Binding<'a> {
         Ok(BoundColumn { source, index })
     }
 }
+
+pub(crate) fn extension(
+    [a, b]: [BoundColumn; 2],
+    contains: impl Fn(usize) -> bool,
+) -> Option<[BoundColumn; 2]> {
+    match (contains(a.source), contains(b.source)) {
+        (true, false) => Some([a, b]),
+        (false, true) => Some([b, a]),
+        _ => None,
+    }
+}
