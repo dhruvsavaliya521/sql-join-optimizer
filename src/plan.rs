@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::{
     JoinAlgorithm,
@@ -27,102 +27,179 @@ pub(crate) enum Plan<'a> {
     },
 }
 
+/// Position in a base table, independent of where the table appears in a plan.
+#[derive(Clone, Copy)]
+pub(crate) struct BoundColumn {
+    pub source: usize,
+    pub index: usize,
+}
+
+pub(crate) struct BoundSource<'a> {
+    pub alias: &'a str,
+    pub table: &'a Table,
+    pub filters: Vec<(usize, &'a Value)>,
+}
+
+pub(crate) struct BoundQuery<'a> {
+    pub sources: Vec<BoundSource<'a>>,
+    /// Each edge connects a preceding source to the source introduced by that JOIN.
+    pub edges: Vec<[BoundColumn; 2]>,
+    projection: Vec<BoundColumn>,
+    filters: Vec<(BoundColumn, &'a Value)>,
+}
+
 pub(crate) fn bind<'a>(
     catalog: &'a Catalog,
     query: &'a Query,
-    algorithm: JoinAlgorithm,
-) -> Result<Plan<'a>, EngineError> {
+) -> Result<BoundQuery<'a>, EngineError> {
     if query.projection.is_empty() {
         return Err(EngineError::EmptyProjection);
     }
     let mut binding = Binding {
         catalog,
-        aliases: HashSet::new(),
-        columns: HashMap::new(),
+        sources: Vec::new(),
+        aliases: HashMap::new(),
     };
-    let mut plan = binding.scan(&query.from)?;
+    binding.add_source(&query.from)?;
+    let mut edges = Vec::new();
     for join in &query.joins {
-        let right_offset = binding.columns.len();
-        let right = binding.scan(&join.source)?;
+        let added = binding.add_source(&join.source)?;
         let lhs = binding.column(&join.left, Some(DataType::Int64))?;
         let rhs = binding.column(&join.right, Some(DataType::Int64))?;
-        let (left_key, right_key) = match (lhs < right_offset, rhs < right_offset) {
-            (true, false) => (lhs, rhs - right_offset),
-            (false, true) => (rhs, lhs - right_offset),
+        let edge = match (lhs.source == added, rhs.source == added) {
+            (false, true) => [lhs, rhs],
+            (true, false) => [rhs, lhs],
             _ => return Err(EngineError::InvalidJoin(join.source.alias.clone())),
         };
-        plan = Plan::Join {
-            left: Box::new(plan),
-            right: Box::new(right),
-            left_key,
-            right_key,
-            algorithm,
-        };
+        edges.push(edge);
     }
-    if !query.filters.is_empty() {
-        let predicates = query
+
+    let mut filters = Vec::new();
+    for filter in &query.filters {
+        let column = binding.column(&filter.column, Some(filter.literal.data_type()))?;
+        filters.push((column, &filter.literal));
+        binding.sources[column.source]
             .filters
-            .iter()
-            .map(|filter| {
-                let index = binding.column(&filter.column, Some(filter.literal.data_type()))?;
-                Ok((index, &filter.literal))
-            })
-            .collect::<Result<_, EngineError>>()?;
-        plan = Plan::Filter {
-            input: Box::new(plan),
-            predicates,
-        };
+            .push((column.index, &filter.literal));
     }
-    let columns = query
+    let projection = query
         .projection
         .iter()
         .map(|column| binding.column(column, None))
         .collect::<Result<_, _>>()?;
-    Ok(Plan::Project {
-        input: Box::new(plan),
-        columns,
+    Ok(BoundQuery {
+        sources: binding.sources,
+        edges,
+        projection,
+        filters,
     })
+}
+
+impl<'a> BoundQuery<'a> {
+    pub(crate) fn physical_plan(
+        &self,
+        first: usize,
+        edges: &[[BoundColumn; 2]],
+        algorithm: JoinAlgorithm,
+        push_filters: bool,
+    ) -> Plan<'a> {
+        let mut offsets = vec![0; self.sources.len()];
+        let mut width = self.sources[first].table.schema().columns().len();
+        let mut plan = self.scan(first, push_filters);
+        for &[left, right] in edges {
+            plan = Plan::Join {
+                left: Box::new(plan),
+                right: Box::new(self.scan(right.source, push_filters)),
+                left_key: offsets[left.source] + left.index,
+                right_key: right.index,
+                algorithm,
+            };
+            offsets[right.source] = width;
+            width += self.sources[right.source].table.schema().columns().len();
+        }
+        let position = |column: BoundColumn| offsets[column.source] + column.index;
+        if !push_filters && !self.filters.is_empty() {
+            plan = Plan::Filter {
+                input: Box::new(plan),
+                predicates: self
+                    .filters
+                    .iter()
+                    .map(|&(column, literal)| (position(column), literal))
+                    .collect(),
+            };
+        }
+        Plan::Project {
+            input: Box::new(plan),
+            columns: self.projection.iter().copied().map(position).collect(),
+        }
+    }
+
+    fn scan(&self, source: usize, push_filters: bool) -> Plan<'a> {
+        let source = &self.sources[source];
+        let scan = Plan::Scan(source.table);
+        if push_filters && !source.filters.is_empty() {
+            Plan::Filter {
+                input: Box::new(scan),
+                predicates: source.filters.clone(),
+            }
+        } else {
+            scan
+        }
+    }
 }
 
 struct Binding<'a> {
     catalog: &'a Catalog,
-    aliases: HashSet<&'a str>,
-    columns: HashMap<ColumnRef, (usize, DataType)>,
+    sources: Vec<BoundSource<'a>>,
+    aliases: HashMap<&'a str, usize>,
 }
 
 impl<'a> Binding<'a> {
-    fn scan(&mut self, source: &'a Source) -> Result<Plan<'a>, EngineError> {
+    fn add_source(&mut self, source: &'a Source) -> Result<usize, EngineError> {
         if source.alias.is_empty() {
             return Err(EngineError::InvalidAlias);
         }
-        if !self.aliases.insert(&source.alias) {
+        if self.aliases.contains_key(source.alias.as_str()) {
             return Err(EngineError::DuplicateAlias(source.alias.clone()));
         }
         let table = self.catalog.table(&source.table)?;
-        let offset = self.columns.len();
-        for (index, column) in table.schema().columns().iter().enumerate() {
-            self.columns.insert(
-                ColumnRef::new(&source.alias, &column.name),
-                (offset + index, column.data_type),
-            );
-        }
-        Ok(Plan::Scan(table))
+        let index = self.sources.len();
+        self.aliases.insert(&source.alias, index);
+        self.sources.push(BoundSource {
+            alias: &source.alias,
+            table,
+            filters: Vec::new(),
+        });
+        Ok(index)
     }
 
-    fn column(&self, column: &ColumnRef, expected: Option<DataType>) -> Result<usize, EngineError> {
-        let &(index, found) = self
-            .columns
-            .get(column)
-            .ok_or_else(|| EngineError::UnknownColumn(column.clone()))?;
+    fn column(
+        &self,
+        column: &ColumnRef,
+        expected: Option<DataType>,
+    ) -> Result<BoundColumn, EngineError> {
+        let unknown = || EngineError::UnknownColumn(column.clone());
+        let &source = self
+            .aliases
+            .get(column.alias.as_str())
+            .ok_or_else(unknown)?;
+        let (index, definition) = self.sources[source]
+            .table
+            .schema()
+            .columns()
+            .iter()
+            .enumerate()
+            .find(|(_, definition)| definition.name == column.name)
+            .ok_or_else(unknown)?;
         if let Some(expected) = expected
-            && expected != found
+            && expected != definition.data_type
         {
             return Err(EngineError::TypeMismatch {
                 column: column.clone(),
                 expected,
-                found,
+                found: definition.data_type,
             });
         }
-        Ok(index)
+        Ok(BoundColumn { source, index })
     }
 }

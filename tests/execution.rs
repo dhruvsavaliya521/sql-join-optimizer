@@ -290,3 +290,84 @@ fn pair_query() -> Query {
         projection: vec![ColumnRef::new("a", "label"), ColumnRef::new("b", "label")],
     }
 }
+
+#[test]
+fn greedy_pushes_doctor_filter_before_joining_and_prints_estimates() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/demo");
+    let catalog = demo::load_catalog(&fixture).unwrap();
+    let mut query = demo::query();
+    let reference = execute(&catalog, &query).unwrap();
+    let (plan, report) = sql_join_optimizer::execute_greedy(&catalog, &query).unwrap();
+    let aliases: Vec<_> = plan.scans.iter().map(|scan| scan.alias.as_str()).collect();
+    assert_eq!(aliases, ["a", "d", "p"]);
+    assert_eq!(plan.scans[1].input_rows, 2);
+    assert_eq!(plan.scans[1].estimated_rows, 1.0);
+    assert_eq!(plan.joins[0].cost, 10.5);
+    assert_eq!(plan.cost, 17.5);
+    assert_eq!(report.hash_joins[0].build_rows, 1);
+    assert_eq!(report.hash_joins[0].output_rows, 2);
+    assert_eq!(report.result.columns, reference.columns);
+    assert_eq!(multiset(report.result.rows), multiset(reference.rows));
+
+    let output = Command::new(env!("CARGO_BIN_EXE_sql-join-optimizer"))
+        .args(["demo", "--planner", "greedy"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert_eq!(output.stdout, b"name\nMira\nMira\n");
+    let diagnostics = String::from_utf8(output.stderr).unwrap();
+    assert!(diagnostics.contains("Greedy join order: a -> d -> p"));
+    assert!(diagnostics.contains("Join d: estimated output=1.50, cumulative cost=10.50"));
+
+    query.filters.clear();
+    let (plan, _) = sql_join_optimizer::execute_greedy(&catalog, &query).unwrap();
+    let aliases: Vec<_> = plan.scans.iter().map(|scan| scan.alias.as_str()).collect();
+    assert_eq!(aliases, ["a", "p", "d"]);
+}
+
+#[test]
+fn greedy_can_start_at_a_later_pair_and_attach_the_original_from() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/demo");
+    let catalog = demo::load_catalog(&fixture).unwrap();
+    let mut query = demo::query();
+    let original_from = query.from;
+    query.from = std::mem::replace(&mut query.joins[0].source, original_from);
+    query.projection.push(ColumnRef::new("a", "id"));
+    query.projection.push(ColumnRef::new("d", "specialty"));
+
+    let reference = execute(&catalog, &query).unwrap();
+    let (plan, report) = sql_join_optimizer::execute_greedy(&catalog, &query).unwrap();
+    let aliases: Vec<_> = plan.scans.iter().map(|scan| scan.alias.as_str()).collect();
+    assert_eq!(aliases, ["a", "d", "p"]);
+    assert_eq!(report.result.columns, reference.columns);
+    assert_eq!(multiset(report.result.rows), multiset(reference.rows));
+}
+
+#[test]
+fn greedy_handles_ties_empty_inputs_and_repeated_filters() {
+    let catalog = pair_catalog(&[], &[(1, "present"), (2, "other")]);
+    let mut query = pair_query();
+    let filter = Filter {
+        column: ColumnRef::new("b", "id"),
+        literal: Value::Int64(1),
+    };
+    query.filters = vec![filter.clone(), filter];
+    let (plan, report) = sql_join_optimizer::execute_greedy(&catalog, &query).unwrap();
+    assert_eq!(plan.scans[0].alias, "a");
+    assert_eq!(plan.scans[1].estimated_rows, 1.0);
+    assert_eq!(plan.joins[0].estimated_rows, 0.0);
+    assert_eq!(plan.cost, 3.0);
+    assert!(report.result.rows.is_empty());
+
+    query.filters[1].literal = Value::Int64(2);
+    let (plan, _) = sql_join_optimizer::execute_greedy(&catalog, &query).unwrap();
+    assert_eq!(plan.scans[1].estimated_rows, 0.0);
+
+    query.joins.clear();
+    query.filters.clear();
+    query.projection.pop();
+    let (plan, report) = sql_join_optimizer::execute_greedy(&catalog, &query).unwrap();
+    assert_eq!(plan.cost, 0.0);
+    assert!(plan.joins.is_empty());
+    assert!(report.hash_joins.is_empty());
+}

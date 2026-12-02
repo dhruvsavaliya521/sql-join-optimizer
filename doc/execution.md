@@ -32,7 +32,7 @@ Project p.name                              2 rows
       Scan doctors AS d                     2 rows
 ```
 
-Appointment IDs 101 and 102 both join to patient 10 and cardiologist 1. Appointment 103 joins to patient 20 and doctor 2, which the filter removes. The trace shows fixture cardinalities for the implemented plan. The CLI prints the result rows. With `--join hash`, it also writes a line of row counts per join to stderr.
+Appointment IDs 101 and 102 both join to patient 10 and cardiologist 1. Appointment 103 joins to patient 20 and doctor 2, which the filter removes. The trace shows fixture cardinalities for the implemented plan. The CLI prints the result rows. With `--join hash`, it also writes a line of row counts per join to stderr. With `--planner greedy`, the physical plan uses hash joins and pushed-down filters, and stderr includes estimated rows and cost. See the [greedy planner walkthrough](greedy-planner.md).
 
 ## Command behavior and verification
 

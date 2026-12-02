@@ -14,12 +14,12 @@ Queries can contain zero joins or zero filters. They can project a column more t
 
 ## Positional binding
 
-`plan::bind` builds a left-deep tree. Each step records the new table's columns in a `Binding` map from `ColumnRef` to its absolute output position and declared type.
+The binder assigns each query alias a source index in written order. A `BoundColumn` pairs that index with a zero-based column position in the source schema. Those positions stay valid while the planner considers different join orders.
 
-1. Register the `FROM` alias and add its table's columns starting at offset zero.
-2. For each join, snapshot the current output width as the new table's offset. Register the new source, then resolve its two predicate operands. Both must have type `Int64`, and exactly one must refer to the new table. The binder puts the key positions in physical left and right order, subtracting the offset from the right position to make it local to that scan.
-3. Resolve the filters against the full joined schema and check their types against the supplied literals.
-4. Resolve projection references to the positions required by the caller.
+1. Register the `FROM` alias and resolve its catalog table.
+2. For each join, register the new source and resolve both key references. Both must be `Int64`, and exactly one must refer to the new source. Store the pair as a graph edge.
+3. Resolve filters and projections after binding all sources. Group each filter under its source for pushdown, and retain its original order for the reference plan.
+4. After a join order is selected, construct the physical plan and calculate source offsets in that order. Convert each local column position into the position expected by the join, filter, or projection.
 
 A join can use either spelling of the equality predicate. A source must have a distinct nonempty alias. Forward references and references to unknown columns yield `UnknownColumn`. An existing alias yields `DuplicateAlias`. A predicate between two old columns or two new columns yields `InvalidJoin`. A declared type incompatible with the predicate yields `TypeMismatch`. Empty projections yield `EmptyProjection`. The library returns the first binding error it encounters, including for empty tables.
 

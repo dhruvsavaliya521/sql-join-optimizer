@@ -2,7 +2,9 @@
 
 The engine supports written-order execution using nested loops or [hash joins](hash-join.md). The following design describes the planned extension points and verification criteria.
 
-## Milestones 3 and 4 · Statistics, greedy search, and subset DP
+## Milestone 4 · Subset DP
+
+The [greedy planner](greedy-planner.md) is implemented. Subset DP will reuse the bound join graph and physical executor. The following contracts describe the comparison across planners.
 
 | Responsibility | Proposed contract |
 |---|---|

@@ -4,18 +4,30 @@ use std::{
     process::ExitCode,
 };
 
-use sql_join_optimizer::{BuildSide, JoinAlgorithm, QueryResult, data::Value, demo};
+use sql_join_optimizer::{
+    BuildSide, GreedyPlan, JoinAlgorithm, QueryResult, data::Value, demo, execute_greedy,
+};
 
-const USAGE: &str = "Usage: sql-join-optimizer demo [--join nested-loop|hash]";
+const USAGE: &str = "Usage: sql-join-optimizer demo [--join nested-loop|hash | --planner greedy]";
+
+enum DemoMode {
+    Written(JoinAlgorithm),
+    Greedy,
+}
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let algorithm = match args.as_slice() {
-        [command] if command == "demo" => JoinAlgorithm::NestedLoop,
+    let mode = match args.as_slice() {
+        [command] if command == "demo" => DemoMode::Written(JoinAlgorithm::NestedLoop),
+        [command, flag, planner]
+            if command == "demo" && flag == "--planner" && planner == "greedy" =>
+        {
+            DemoMode::Greedy
+        }
         [command, flag, algorithm] if command == "demo" && flag == "--join" => {
             match algorithm.to_str() {
-                Some("nested-loop") => JoinAlgorithm::NestedLoop,
-                Some("hash") => JoinAlgorithm::Hash,
+                Some("nested-loop") => DemoMode::Written(JoinAlgorithm::NestedLoop),
+                Some("hash") => DemoMode::Written(JoinAlgorithm::Hash),
                 _ => return usage_error(),
             }
         }
@@ -26,7 +38,7 @@ fn main() -> ExitCode {
         _ => return usage_error(),
     };
 
-    match run_demo(algorithm) {
+    match run_demo(mode) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
@@ -40,12 +52,19 @@ fn usage_error() -> ExitCode {
     ExitCode::from(2)
 }
 
-fn run_demo(algorithm: JoinAlgorithm) -> Result<(), Box<dyn std::error::Error>> {
+fn run_demo(mode: DemoMode) -> Result<(), Box<dyn std::error::Error>> {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/demo");
-    let report = demo::run_with_algorithm(&directory, algorithm)?;
-    write_result(io::stdout().lock(), &report.result)?;
-
     let mut diagnostics = io::stderr().lock();
+    let report = match mode {
+        DemoMode::Written(algorithm) => demo::run_with_algorithm(&directory, algorithm)?,
+        DemoMode::Greedy => {
+            let catalog = demo::load_catalog(&directory)?;
+            let (plan, report) = execute_greedy(&catalog, &demo::query())?;
+            write_estimates(&mut diagnostics, &plan)?;
+            report
+        }
+    };
+    write_result(io::stdout().lock(), &report.result)?;
     for (index, stats) in report.hash_joins.iter().enumerate() {
         let side = match stats.build_side {
             BuildSide::Left => "left",
@@ -62,6 +81,30 @@ fn run_demo(algorithm: JoinAlgorithm) -> Result<(), Box<dyn std::error::Error>> 
         )?;
     }
     Ok(())
+}
+
+fn write_estimates(mut output: impl Write, plan: &GreedyPlan) -> io::Result<()> {
+    let order = plan
+        .scans
+        .iter()
+        .map(|scan| scan.alias.as_str())
+        .collect::<Vec<_>>();
+    writeln!(output, "Greedy join order: {}", order.join(" -> "))?;
+    for scan in &plan.scans {
+        writeln!(
+            output,
+            "Scan {}: input={}, estimated output={:.2}, cost={:.2}",
+            scan.alias, scan.input_rows, scan.estimated_rows, scan.cost
+        )?;
+    }
+    for join in &plan.joins {
+        writeln!(
+            output,
+            "Join {}: estimated output={:.2}, cumulative cost={:.2}",
+            join.added_alias, join.estimated_rows, join.cost
+        )?;
+    }
+    writeln!(output, "Total estimated cost: {:.2}", plan.cost)
 }
 
 fn write_result(mut output: impl Write, result: &QueryResult) -> io::Result<()> {

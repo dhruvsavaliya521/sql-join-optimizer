@@ -1,15 +1,18 @@
-//! In-memory relational query execution using typed tables and a written-order plan.
+//! In-memory relational query execution with typed tables and join planning.
 
 mod csv;
 pub mod data;
 pub mod demo;
 pub mod error;
 mod executor;
+mod greedy;
 mod hash_join;
 mod plan;
 pub mod query;
+mod statistics;
 
 pub use csv::load_csv;
+pub use greedy::{GreedyPlan, JoinEstimate, ScanEstimate};
 
 use data::{Catalog, Value};
 use error::EngineError;
@@ -48,7 +51,7 @@ pub struct HashJoinStats {
 #[derive(Debug, PartialEq, Eq)]
 pub struct ExecutionReport {
     pub result: QueryResult,
-    /// Hash joins in execution order, from the first written join to the last.
+    /// Hash joins in execution order.
     pub hash_joins: Vec<HashJoinStats>,
 }
 
@@ -64,10 +67,26 @@ pub fn execute_with_algorithm(
     query: &Query,
     algorithm: JoinAlgorithm,
 ) -> Result<ExecutionReport, EngineError> {
-    let plan = plan::bind(catalog, query, algorithm)?;
+    let bound = plan::bind(catalog, query)?;
+    let plan = bound.physical_plan(0, &bound.edges, algorithm, false);
+    Ok(run_plan(query, &plan))
+}
+
+/// Estimate and execute a connected left-deep plan chosen by greedy search.
+pub fn execute_greedy(
+    catalog: &Catalog,
+    query: &Query,
+) -> Result<(GreedyPlan, ExecutionReport), EngineError> {
+    let bound = plan::bind(catalog, query)?;
+    let (first, edges, estimates) = greedy::choose(&bound);
+    let plan = bound.physical_plan(first, &edges, JoinAlgorithm::Hash, true);
+    Ok((estimates, run_plan(query, &plan)))
+}
+
+fn run_plan(query: &Query, plan: &plan::Plan<'_>) -> ExecutionReport {
     let mut hash_joins = Vec::new();
-    let rows = executor::execute(&plan, &mut hash_joins);
-    Ok(ExecutionReport {
+    let rows = executor::execute(plan, &mut hash_joins);
+    ExecutionReport {
         result: QueryResult {
             columns: query
                 .projection
@@ -77,5 +96,5 @@ pub fn execute_with_algorithm(
             rows,
         },
         hash_joins,
-    })
+    }
 }
