@@ -91,6 +91,7 @@ pub enum EngineError {
         found: DataType,
     },
     EmptyProjection,
+    InvalidOrder(String),
     DpTableLimit {
         found: usize,
         limit: usize,
@@ -155,6 +156,7 @@ impl fmt::Display for EngineError {
                 formatter,
                 "dynamic-programming planner supports up to {limit} table aliases, found {found}"
             ),
+            Self::InvalidOrder(reason) => write!(formatter, "invalid join order: {reason}"),
             Self::EmptyProjection => {
                 formatter.write_str("projection must contain at least one column")
             }

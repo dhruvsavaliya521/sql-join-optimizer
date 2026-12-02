@@ -35,6 +35,10 @@ cargo run --quiet -- analyze --query fixtures/demo/query.sql --catalog fixtures/
 
 See the [SQL and diagnostics walkthrough](doc/sql-and-diagnostics.md) for the catalog format, CLI modes, and reproducible uniform and skewed data.
 
+## Four-table benchmark
+
+The final benchmark checks all 12 legal join orders against written order, greedy, and DP on uniform and skewed data. On uniform data, DP reduced intermediate join rows from 101,000 to 1,059. On skewed data, DP kept the same order and produced 41,987 intermediate rows. The fastest measured order joined clinics first and produced 6,987. See the [benchmark report](doc/benchmark.md) for reproduction commands, all measured plans, and the estimate error behind the skewed result.
+
 ## Verify
 
 ```sh

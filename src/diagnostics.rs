@@ -14,7 +14,7 @@ use crate::{
     error::EngineError,
     executor::Executor,
     greedy,
-    plan::{self, Plan},
+    plan::{self, BoundQuery, Plan, extension},
     query::Query,
     query_result,
 };
@@ -64,16 +64,43 @@ pub fn prepare<'a>(
     query: &'a Query,
     planner: Planner,
 ) -> Result<PreparedQuery<'a>, EngineError> {
+    prepare_choice(catalog, query, OrderChoice::Planner(planner))
+}
+
+/// Plan a specified left-deep alias order using the same cost model as the
+/// optimizers. Every alias must occur exactly once in a connected prefix.
+pub fn prepare_in_order<'a>(
+    catalog: &'a Catalog,
+    query: &'a Query,
+    aliases: &[&str],
+) -> Result<PreparedQuery<'a>, EngineError> {
+    prepare_choice(catalog, query, OrderChoice::Aliases(aliases))
+}
+
+enum OrderChoice<'a> {
+    Planner(Planner),
+    Aliases(&'a [&'a str]),
+}
+
+fn prepare_choice<'a>(
+    catalog: &'a Catalog,
+    query: &'a Query,
+    choice: OrderChoice<'_>,
+) -> Result<PreparedQuery<'a>, EngineError> {
     let started = Instant::now();
     let bound = plan::bind(catalog, query)?;
-    if planner == Planner::Dp {
+    if matches!(choice, OrderChoice::Planner(Planner::Dp)) {
         check_dp_limit(&bound)?;
     }
     let model = CostModel::new(&bound);
-    let order = match planner {
-        Planner::Written => model.written_order(),
-        Planner::Greedy => greedy::choose(&bound, &model),
-        Planner::Dp => dp::choose(&bound, &model),
+    let order = match choice {
+        OrderChoice::Planner(Planner::Written) => model.fixed_order(0, &bound.edges),
+        OrderChoice::Planner(Planner::Greedy) => greedy::choose(&bound, &model),
+        OrderChoice::Planner(Planner::Dp) => dp::choose(&bound, &model),
+        OrderChoice::Aliases(aliases) => {
+            let (first, edges) = validate_order(&bound, aliases)?;
+            model.fixed_order(first, &edges)
+        }
     };
     let edges: Vec<_> = order.steps.iter().map(|step| step.edge).collect();
     let plan = bound.physical_plan(order.first, &edges, JoinAlgorithm::Hash, true);
@@ -88,6 +115,47 @@ pub fn prepare<'a>(
         operators,
         planning_time: started.elapsed(),
     })
+}
+
+fn validate_order(
+    bound: &BoundQuery<'_>,
+    aliases: &[&str],
+) -> Result<(usize, Vec<[plan::BoundColumn; 2]>), EngineError> {
+    if aliases.len() != bound.sources.len() {
+        return Err(EngineError::InvalidOrder(
+            "include each table alias exactly once".into(),
+        ));
+    }
+    let lookup = |alias| {
+        bound
+            .sources
+            .iter()
+            .position(|source| source.alias == alias)
+            .ok_or_else(|| EngineError::InvalidOrder(format!("unknown alias {alias:?}")))
+    };
+    let first = lookup(aliases[0])?;
+    let mut included = vec![false; bound.sources.len()];
+    included[first] = true;
+    let mut edges = Vec::with_capacity(bound.edges.len());
+    for &alias in &aliases[1..] {
+        let right = lookup(alias)?;
+        if included[right] {
+            return Err(EngineError::InvalidOrder(format!(
+                "duplicate alias {alias:?}"
+            )));
+        }
+        let edge = bound
+            .edges
+            .iter()
+            .filter_map(|&edge| extension(edge, |source| included[source]))
+            .find(|edge| edge[1].source == right)
+            .ok_or_else(|| {
+                EngineError::InvalidOrder(format!("alias {alias:?} has no join to the prefix"))
+            })?;
+        edges.push(edge);
+        included[right] = true;
+    }
+    Ok((first, edges))
 }
 
 impl PreparedQuery<'_> {

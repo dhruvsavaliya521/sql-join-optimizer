@@ -15,7 +15,7 @@
 | Shared cost model and dynamic programming | [cost.rs](../src/cost.rs), [dp.rs](../src/dp.rs) | [DP walkthrough](dp-planner.md) |
 | SQL and catalog input | [sql.rs](../src/sql.rs), [catalog_file.rs](../src/catalog_file.rs) | [SQL and diagnostics](sql-and-diagnostics.md) |
 | Query preparation and profiling | [diagnostics.rs](../src/diagnostics.rs), [executor.rs](../src/executor.rs) | [SQL and diagnostics](sql-and-diagnostics.md) |
-| Four-table experiment | Planned | [Benchmark design](optimizer.md) |
+| Four-table experiment | [join_benchmark.rs](../examples/join_benchmark.rs) | [Benchmark results and method](benchmark.md) |
 
 ```mermaid
 flowchart LR

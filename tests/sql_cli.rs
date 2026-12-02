@@ -162,3 +162,32 @@ fn sql_commands_keep_results_and_diagnostics_distinct() {
     assert!(measured.contains("Hash Join (add d)  estimated rows=1.50, actual rows=2"));
     assert!(measured.contains("build=1 (right), probe=3"));
 }
+
+#[test]
+fn forced_orders_use_the_shared_cost_model_and_require_connected_prefixes() {
+    let catalog = load_catalog(fixture("catalog.tsv")).unwrap();
+    let statement = sql::parse(
+        &catalog,
+        &std::fs::read_to_string(fixture("query.sql")).unwrap(),
+    )
+    .unwrap();
+    let query = &statement.query;
+    let dp = diagnostics::prepare(&catalog, query, Planner::Dp).unwrap();
+    let forward = diagnostics::prepare_in_order(&catalog, query, &["a", "d", "p"]).unwrap();
+    let reversed = diagnostics::prepare_in_order(&catalog, query, &["d", "a", "p"]).unwrap();
+    assert_eq!(forward.estimates, dp.estimates);
+    assert_eq!(reversed.estimates.cost, dp.estimates.cost);
+    assert_eq!(reversed.run(), dp.run());
+
+    for order in [
+        &["a", "p"][..],
+        &["a", "p", "p"],
+        &["a", "p", "unknown"],
+        &["p", "d", "a"],
+    ] {
+        assert!(matches!(
+            diagnostics::prepare_in_order(&catalog, query, order),
+            Err(sql_join_optimizer::error::EngineError::InvalidOrder(_))
+        ));
+    }
+}

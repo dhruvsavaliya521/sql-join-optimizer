@@ -68,4 +68,4 @@ Use a new output directory when rerunning the generator. Each dataset has 100,00
 | Uniform | 10 and 10 | 1,000 | 1,000 | 100,000 |
 | Skewed | 10 and 10 | 1,000 | 40,000 | 100,000 |
 
-For this data, both optimized planners join filtered doctors before patients. The skewed run first diverges at the doctor join because the estimate assumes appointments are spread uniformly across doctor keys. Written order and DP returned identical result multisets within each dataset. This walkthrough covers the three-table example. The [four-table benchmark design](optimizer.md) specifies the separate timing experiment.
+For this data, both optimized planners join filtered doctors before patients. The skewed run first diverges at the doctor join because the estimate assumes appointments are spread uniformly across doctor keys. Written order and DP returned identical result multisets within each dataset. This walkthrough covers the three-table example. The [four-table benchmark](benchmark.md) compares every legal order with repeated timing and peak memory measurements.

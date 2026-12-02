@@ -1,0 +1,4 @@
+appointments	appointments.csv	id:int64	patient_id:int64	doctor_id:int64	clinic_id:int64
+patients	patients.csv	id:int64	name:text
+doctors	doctors.csv	id:int64	specialty:text
+clinics	clinics.csv	id:int64	region:text

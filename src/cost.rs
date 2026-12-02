@@ -98,22 +98,23 @@ impl<'a> CostModel<'a> {
         (cost + self.scan_cost(right) + join_work).min(f64::MAX)
     }
 
-    pub fn written_order(&self) -> JoinOrder {
-        let mut previous_rows = self.scan_rows(0);
-        let mut cost = self.scan_cost(0);
-        let steps = self
-            .query
-            .edges
+    pub fn fixed_order(&self, first: usize, edges: &[[BoundColumn; 2]]) -> JoinOrder {
+        let mut included = vec![false; self.stats.len()];
+        included[first] = true;
+        let mut previous_rows = self.scan_rows(first);
+        let mut cost = self.scan_cost(first);
+        let steps = edges
             .iter()
             .map(|&edge| {
                 let added = edge[1].source;
-                let rows = self.rows(|source| source <= added);
+                included[added] = true;
+                let rows = self.rows(|source| included[source]);
                 cost = self.extend_cost(cost, previous_rows, added, rows);
                 previous_rows = rows;
                 Step { edge, rows, cost }
             })
             .collect();
-        JoinOrder { first: 0, steps }
+        JoinOrder { first, steps }
     }
 
     pub fn summarize(&self, order: &JoinOrder) -> PlanEstimate {
